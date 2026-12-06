@@ -1,0 +1,49 @@
+name: Sync from kalebcole.com
+
+# This README is generated in the kalebcole.com repo (github-profile/).
+# Do not edit README.md or assets/ here; change the site repo instead.
+# kalebcole.com sends a repository_dispatch (site-updated) after a push to
+# master that changes github-profile/, and this job mirrors that folder.
+on:
+  repository_dispatch:
+    types: [site-updated]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch github-profile/ from kalebcole.com
+        env:
+          REF: ${{ github.event.client_payload.sha || 'master' }}
+        run: |
+          case "$REF" in (*[!A-Za-z0-9._/-]*) echo "bad ref"; exit 1;; esac
+          git init -q /tmp/site
+          git -C /tmp/site remote add origin https://github.com/KalebCole/kalebcole.com.git
+          git -C /tmp/site fetch -q --depth 1 origin "$REF"
+          git -C /tmp/site checkout -q FETCH_HEAD -- github-profile
+          test -s /tmp/site/github-profile/README.md
+          test -d /tmp/site/github-profile/assets
+          echo "SITE_SHA=$(git -C /tmp/site rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+      - name: Mirror README.md and assets/
+        run: |
+          cp /tmp/site/github-profile/README.md README.md
+          rm -rf assets
+          cp -R /tmp/site/github-profile/assets assets
+      - name: Commit if changed
+        run: |
+          git add -A README.md assets
+          if git diff --cached --quiet; then echo "Already in sync with ${SITE_SHA}."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Sync from kalebcole.com ${SITE_SHA}"
+          git push
